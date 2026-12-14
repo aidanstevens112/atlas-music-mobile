@@ -886,6 +886,14 @@ async function driveFolderSync(){
     const b = $('dSync'); if (b){ b.disabled = false; b.textContent = 'Download folder'; b.onclick = () => driveFolderSync(); } if ($('dStop')) $('dStop').hidden = true; }
 }
 
+/* ---------- iOS keyboard fix: after typing (search, client ID), iOS can leave the page shifted up, which lifts the tab bar.
+   Snap the page back once the keyboard closes. ---------- */
+function resetViewport(){ if (document.activeElement && /INPUT|TEXTAREA/.test(document.activeElement.tagName)) return; window.scrollTo(0, 0); document.documentElement.scrollTop = 0; document.body.scrollTop = 0; }
+document.addEventListener('focusout', () => setTimeout(resetViewport, 80));
+if (window.visualViewport) visualViewport.addEventListener('resize', () => setTimeout(resetViewport, 80));
+addEventListener('pageshow', resetViewport);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') setTimeout(resetViewport, 80); });
+
 /* ---------- start ---------- */
 (async () => {
   try { db = await openDb(); tracks = await rq(tx('tracks').getAll()); } catch (e) { log('storage could not open: ' + e.message); }
