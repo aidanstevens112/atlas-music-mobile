@@ -265,7 +265,7 @@
 
 <script>
 'use strict';
-const VERSION = '1.2.1';
+const VERSION = '1.2.2';
 const $ = id => document.getElementById(id);
 const au = $('au');
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -785,6 +785,7 @@ async function load(i, autoplay, startAt){
   showMini(); paintNp(); savePos(); refreshCurrentRows();
   if (autoplay){ wantPlay = true; try { await au.play(); } catch (e) { log('play() refused: ' + e.name); } }
   prepareNext().catch(() => {});
+  const nx = queue[nextIndex()]; if (nx && byId.get(nx)) lockArtFor(byId.get(nx)).catch(() => {});
 }
 function refreshCurrentRows(){ document.querySelectorAll('.row[data-play]').forEach(r => r.classList.toggle('cur', !!cur && r.dataset.play === cur.id)); document.body.classList.toggle('nomini', !cur); }
 function shuffled(ids, first){ const a = ids.slice(); for (let i = a.length - 1; i > 0; i--){ const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } if (first){ a.splice(a.indexOf(first), 1); a.unshift(first); } return a; }
@@ -824,11 +825,25 @@ au.addEventListener('ended', () => next('ended event'));
 au.addEventListener('playing', () => { log('playing: ' + (cur ? cur.title : '?')); setMediaSession(); paintPlay(); });
 au.addEventListener('pause', () => { if (wantPlay) log('paused by iOS (call, Siri or another app)'); paintPlay(); savePos(); if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused'; });
 au.addEventListener('error', () => { log('audio error ' + (au.error ? au.error.code : '')); toast('This file can’t play on iPhone'); });
+/* Lock screen / Control Center artwork. iOS doesn't show artwork from blob: URLs (it fell back to the app icon),
+   so the cover is handed over as a 512 px JPEG data: URL, made once per album and kept in memory. */
+const lockArt = new Map();
+async function lockArtFor(t){
+  const k = coverKey(t); if (lockArt.has(k)) return lockArt.get(k);
+  let src = coverOf(t); if (!src){ const a = albums.find(x => x.id === 'a:' + albumKey(t)); const o = a && a.tracks.find(x => coverOf(x)); if (o) src = coverOf(o); }
+  if (!src){ lockArt.set(k, ''); return ''; }
+  let url = '';
+  try { const img = await createImageBitmap(src); const c = document.createElement('canvas'); c.width = c.height = 512; const m = Math.min(img.width, img.height);
+    c.getContext('2d').drawImage(img, (img.width - m) / 2, (img.height - m) / 2, m, m, 0, 0, 512, 512); if (img.close) img.close(); url = c.toDataURL('image/jpeg', .86); } catch (e) { log('lock art failed: ' + e.message); }
+  if (lockArt.size > 40) lockArt.delete(lockArt.keys().next().value);
+  lockArt.set(k, url); return url;
+}
 function setMediaSession(){
   if (!('mediaSession' in navigator) || !cur) return;
-  const art = coverUrl(cur), b = coverOf(cur);
+  const t = cur, k = coverKey(t), art = lockArt.get(k);
+  if (art === undefined) lockArtFor(t).then(u => { if (u && cur === t){ try { navigator.mediaSession.metadata = new MediaMetadata({ title: t.title, artist: t.artist || '', album: t.album || '', artwork: [{ src: u, sizes: '512x512', type: 'image/jpeg' }] }); } catch (e) {} } });
   try {
-    navigator.mediaSession.metadata = new MediaMetadata({ title: cur.title, artist: cur.artist || '', album: cur.album || '', artwork: art ? [{ src: art, sizes: '512x512', type: b.type }] : [] });
+    navigator.mediaSession.metadata = new MediaMetadata({ title: cur.title, artist: cur.artist || '', album: cur.album || '', artwork: art ? [{ src: art, sizes: '512x512', type: 'image/jpeg' }] : [] });
     navigator.mediaSession.playbackState = 'playing';
     const h = (a, f) => { try { navigator.mediaSession.setActionHandler(a, f); } catch (e) {} };
     h('play', () => { wantPlay = true; au.play(); });
