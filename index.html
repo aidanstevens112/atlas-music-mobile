@@ -473,7 +473,7 @@ $('q').oninput = () => renderSearch();
 const totalDur = list => { const s = list.reduce((a, t) => a + (t.dur || 0), 0); if (!s || list.some(t => !t.dur)) return ''; return (s >= 3600 ? Math.floor(s / 3600) + ' hr ' : '') + Math.round(s % 3600 / 60) + ' min'; };
 const acts = extra => '<div class="acts"><button id="pgPlay">' + IC.play + 'Play</button><button id="pgShuf">' + IC.shuf + 'Shuffle</button>' + (extra || '') + '</div>';
 function renderPage(){
-  const el = $('vPage'); if (!page) return;
+  const el = $('vPage'); if (!page || page.k === 'drive') return;
   const backBtn = '<button class="back" id="pgBack">' + IC.back + 'Back</button>';
   const miss = w => { el.innerHTML = backBtn + '<div class="empty">' + w + ' not found.</div>'; $('pgBack').onclick = goBack; };
   let h = backBtn, list = [], from = '';
@@ -809,11 +809,16 @@ function openDrive(){
   el.innerHTML = '<button class="back" id="pgBack">' + IC.back + 'Settings</button><h1>Google Drive</h1>' +
     '<div class="card small">Downloads songs (and .lrc lyrics) from your Drive into this app. Read-only access; the sign-in lasts about an hour and is never saved.<div style="margin-top:10px"><input id="dCid" type="text" class="plain" placeholder="Google client ID (\u2026apps.googleusercontent.com)" value="' + esc(store.get('cid', '')) + '"></div>' +
     '<div style="display:flex;gap:8px;margin-top:10px"><button class="btn pri" id="dIn">' + (gTok ? 'Signed in' : 'Sign in') + '</button><button class="btn" id="dOut">Sign out</button></div></div>' +
-    '<div class="sbox" style="margin-top:8px"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="dQ" type="search" placeholder="Search Drive, then press Search"></div><div id="dList"></div>';
+    '<div class="card"><div class="kick">Download a whole folder</div><div class="muted small" style="margin-top:6px">Gets every song, .lrc lyrics file and corrections file in the folder (not its subfolders), plus the .m3u8 playlists in its Playlists subfolder. Songs already in the app are skipped, so you can stop and run it again any time. Keep the app open and the screen on.</div>' +
+    '<div style="margin-top:10px"><input id="dFolder" type="text" class="plain" value="' + esc(store.get('dfolder', 'Music Library')) + '"></div>' +
+    '<div style="display:flex;gap:8px;margin-top:10px"><button class="btn pri" id="dSync">Download folder</button><button class="btn" id="dStop" hidden>Stop</button></div><div id="dSyncSt" class="small" style="margin-top:10px"></div></div>' +
+    '<div class="sbox" style="margin-top:8px"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="dQ" type="search" placeholder="Or search Drive for one song"></div><div id="dList"></div>';
   $('pgBack').onclick = () => show('vSet');
   $('dCid').onchange = () => store.set('cid', $('dCid').value.trim());
   $('dIn').onclick = async () => { if (await signIn()){ $('dIn').textContent = 'Signed in'; toast('Signed in to Drive'); } };
   $('dOut').onclick = () => { if (gTok && window.google) google.accounts.oauth2.revoke(gTok, () => {}); gTok = null; gExp = 0; $('dIn').textContent = 'Sign in'; toast('Signed out, access revoked'); };
+  $('dSync').onclick = () => driveFolderSync();
+  $('dStop').onclick = () => { syncStop = true; $('dStop').textContent = 'Stopping\u2026'; };
   $('dQ').onkeydown = async e => { if (e.key !== 'Enter') return; const L = $('dList'); L.innerHTML = '<div class="muted small" style="padding:10px 0">Searching\u2026</div>';
     try { const v = $('dQ').value.trim().replace(/['\\]/g, '');
       const q = "trashed = false and (mimeType contains 'audio/' or name contains '.lrc')" + (v ? " and name contains '" + v + "'" : '');
@@ -823,6 +828,62 @@ function openDrive(){
         try { const blob = await (await dfetch('https://www.googleapis.com/drive/v3/files/' + f.id + '?alt=media')).blob(); await addFiles([new File([blob], f.name, { type: f.mimeType || blob.type })]); b.textContent = 'Saved'; }
         catch (er) { b.textContent = 'Retry'; b.disabled = false; toast(er.message); } });
     } catch (er) { L.innerHTML = '<div class="muted small">' + esc(er.message) + '</div>'; } };
+}
+
+/* ---------- Drive: download a whole folder (no 500-file limit). Read-only; files are copied into the app, Drive is never changed. ---------- */
+let syncStop = false, syncing = false;
+function waitTap(label){   // iOS only opens the Google sign-in window from a tap, so the hourly re-sign-in waits for one
+  return new Promise(res => { const b = $('dSync'); if (!b) return res(false); b.textContent = label; b.disabled = false; b.onclick = () => { b.disabled = true; res(true); }; });
+}
+async function driveList(q){
+  const out = []; let tok = '';
+  do { const d = await (await dfetch('https://www.googleapis.com/drive/v3/files?pageSize=1000&fields=nextPageToken,files(id,name,size,mimeType)&q=' + encodeURIComponent(q) + (tok ? '&pageToken=' + encodeURIComponent(tok) : ''))).json();
+    out.push(...(d.files || [])); tok = d.nextPageToken || ''; } while (tok);
+  return out;
+}
+async function driveFolderSync(){
+  if (syncing) return; syncing = true; syncStop = false;
+  const st = m => { const e = $('dSyncSt'); if (e) e.textContent = m; };
+  const btn = $('dSync'); btn.disabled = true; $('dStop').hidden = false; $('dStop').textContent = 'Stop';
+  let wake = null; try { if (navigator.wakeLock) wake = await navigator.wakeLock.request('screen'); } catch (e) {}
+  try {
+    const name = $('dFolder').value.trim() || 'Music Library'; store.set('dfolder', name);
+    if (!gTok || Date.now() > gExp - 300000){ st('Sign in to Google first.'); if (!(await signIn())) throw new Error('Not signed in'); }
+    st('Finding “' + name + '”…');
+    const esc1 = v => v.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+    const folders = await driveList("trashed = false and mimeType = 'application/vnd.google-apps.folder' and name = '" + esc1(name) + "'");
+    if (!folders.length) throw new Error('No folder named “' + name + '” in your Drive');
+    const fid = folders[0].id;
+    st('Listing files…');
+    const all = await driveList("trashed = false and '" + fid + "' in parents and mimeType != 'application/vnd.google-apps.folder'");
+    const sub = await driveList("trashed = false and '" + fid + "' in parents and mimeType = 'application/vnd.google-apps.folder' and name = 'Playlists'");
+    const pls = sub.length ? (await driveList("trashed = false and '" + sub[0].id + "' in parents")).filter(f => /\.m3u8?$/i.test(f.name)) : [];
+    const have = new Set(tracks.map(t => t.name + '|' + t.size));
+    const songs = all.filter(f => AUDIO.test(f.name) && !have.has(f.name + '|' + Number(f.size)));
+    const lrcs = all.filter(f => /\.lrc$/i.test(f.name)), jsons = all.filter(f => /^metadata-overrides.*\.json$/i.test(f.name));
+    const already = all.filter(f => AUDIO.test(f.name)).length - songs.length;
+    log('drive folder: ' + songs.length + ' new songs, ' + already + ' already here, ' + lrcs.length + ' lyrics, ' + pls.length + ' playlists');
+    const get = async f => new File([await (await dfetch('https://www.googleapis.com/drive/v3/files/' + f.id + '?alt=media')).blob()], f.name, { type: f.mimeType || '' });
+    let done = 0, failed = 0, batch = [];
+    for (const f of songs){
+      if (syncStop) break;
+      if (Date.now() > gExp - 120000){ st('Google sign-in is about to expire (it lasts about an hour).'); await waitTap('Tap to sign in again and continue'); if (!(await signIn())) throw new Error('Not signed in'); btn.textContent = 'Downloading…'; }
+      st('Song ' + (done + failed + 1) + ' of ' + songs.length + ': ' + f.name);
+      try { batch.push(await get(f)); done++; } catch (e) { failed++; log('drive download failed: ' + f.name + ' (' + e.message + ')'); }
+      if (batch.length >= 15){ await addFiles(batch); batch = []; }
+    }
+    if (batch.length) await addFiles(batch);
+    if (!syncStop){
+      st('Getting lyrics, corrections and playlists…');
+      const extra = [];
+      for (const f of jsons.concat(lrcs, pls)){ if (syncStop) break; try { extra.push(await get(f)); } catch (e) { log('drive download failed: ' + f.name); } }
+      for (let i = 0; i < extra.length; i += 100) await addFiles(extra.slice(i, i + 100));
+    }
+    st((syncStop ? 'Stopped. ' : 'Done. ') + done + ' songs added' + (already ? ', ' + already + ' were already here' : '') + (failed ? ', ' + failed + ' failed (run it again to retry)' : '') + '.');
+    log('drive folder finished: ' + done + ' added, ' + failed + ' failed' + (syncStop ? ' (stopped)' : ''));
+  } catch (e) { st('Problem: ' + e.message); log('drive folder error: ' + e.message); }
+  finally { syncing = false; try { if (wake) wake.release(); } catch (e) {}
+    const b = $('dSync'); if (b){ b.disabled = false; b.textContent = 'Download folder'; b.onclick = () => driveFolderSync(); } if ($('dStop')) $('dStop').hidden = true; }
 }
 
 /* ---------- start ---------- */
