@@ -161,9 +161,9 @@
   #npLyr,#npQ{display:none;width:100%;height:100%;overflow-y:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none}
   #np.lyr #npArt,#np.q #npArt{display:none} #np.lyr #npLyr{display:block} #np.q #npQ{display:block}
   #npLyr .l{font-size:30px;font-weight:700;line-height:1.28;color:rgba(255,255,255,.36);padding:9px 0;transition:color .3s;overflow-wrap:anywhere}
-  #npLyr .l.on{color:#fff}
-  #npLyr .l.past{color:rgba(255,255,255,.5)}
-  #npLyr.plain .l{color:rgba(255,255,255,.85);font-size:19px;font-weight:600}
+  #npLyr .l.on{color:rgb(var(--np))}
+  #npLyr .l.past{color:rgba(var(--np),.5)}
+  #npLyr.plain .l{color:rgba(var(--np),.9);font-size:19px;font-weight:600}
   #npLyr .pad{height:40%}
   #npInfo{display:flex;align-items:center;gap:10px;margin-top:6px}
   #npInfo .meta{flex:1;min-width:0}
@@ -286,7 +286,6 @@
   <div id="npBar">
     <button id="bLyr" aria-label="Lyrics"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-11.6 7.2L4 20l1-4.6A8 8 0 1 1 21 12z"/><path d="M8.5 10.5h7M8.5 14h4"/></svg></button>
     <button id="bSleep" aria-label="Sleep timer"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg></button>
-    <span id="lyrSz"><button id="lyrDn" aria-label="Smaller lyrics">A−</button><button id="lyrUp" aria-label="Bigger lyrics">A+</button></span>
     <button id="bQueue" aria-label="Up next"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h12M4 12h12M4 18h8M19 15v6M16 18h6"/></svg></button>
   </div>
 </div>
@@ -298,7 +297,7 @@
 
 <script>
 'use strict';
-const VERSION = '1.3.1';
+const VERSION = '1.3.5';
 const $ = id => document.getElementById(id);
 const au = $('au');
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -718,7 +717,8 @@ function onThisDay(){
   const d = new Date(); d.setFullYear(d.getFullYear() - 1); d.setHours(0, 0, 0, 0); const a = d.getTime() / 1000, b = a + 86400;
   const seen = new Set(), out = []; for (const l of allListens()){ if (l.ts < a || l.ts >= b) continue; const t = trackFor(l); if (t && !seen.has(t.id)){ seen.add(t.id); out.push(t); } } return out;
 }
-const minutesOf = ls => ls.reduce((s, l) => { const t = trackFor(l); return s + ((t && t.dur) || l.d || 210); }, 0) / 60;
+const secOf = l => { if (l.h) return l.h; if (l.d) return l.d; const t = trackFor(l); return (t && t.dur) || 0; };   // heard time, else the song's real length; unknown = not counted
+const minutesOf = ls => ls.reduce((s, l) => s + secOf(l), 0) / 60;
 const fmtMin = m => m >= 60 ? Math.floor(m / 60) + ' h ' + Math.round(m % 60) + ' min' : Math.round(m) + ' min';
 function sortSongs(list, sort){
   const l = list.slice();
@@ -788,7 +788,7 @@ function renderPage(){
     const a = albums.find(x => x.id === page.id); if (!a) return miss('Album');
     list = a.tracks; from = a.title; setTintFrom(a.cover);
     h += '<div class="hero">' + bigArtEl(a.cover) + '<div class="t">' + esc(a.title) + '</div><div class="a" data-open="artist|r:' + esc(a.artist.toLowerCase()) + '">' + esc(a.artist) + '</div><div class="s">' + [a.kind, a.year, list.length + ' song' + (list.length > 1 ? 's' : ''), totalDur(list)].filter(Boolean).join(' · ') + '</div></div>' +
-      acts() + '<div id="pgList">' + list.map(t => songRow(t, { num: true, sub: x => x.artist !== a.artist ? x.artist : (playsOf(x.id) ? playsOf(x.id) + ' plays' : x.artist) })).join('') + '</div>';
+      acts('<button id="pgColor" aria-label="Accent color" style="flex:0 0 44px"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18z" fill="currentColor"/></svg></button>') + '<div id="pgList">' + list.map(t => songRow(t, { num: true, sub: x => x.artist !== a.artist ? x.artist : (playsOf(x.id) ? playsOf(x.id) + ' plays' : x.artist) })).join('') + '</div>';
   } else if (page.k === 'artist'){
     const a = artists.find(x => x.id === page.id); if (!a) return miss('Artist');
     list = a.tracks.slice().sort((x, y) => playsOf(y.id) - playsOf(x.id) || songSort(x, y)); from = a.name; setTintFrom(a.cover);
@@ -815,6 +815,9 @@ function renderPage(){
   $('pgPlay').onclick = () => list.length && playList(list.map(t => t.id), 0, from, false);
   $('pgShuf').onclick = () => list.length && playList(list.map(t => t.id), -1, from, true);
   if ($('pgEdit')) $('pgEdit').onclick = () => editPlaylist(plObj);
+  if ($('pgColor')) $('pgColor').onclick = () => { const a = albums.find(x => x.id === page.id); sheet('<div class="hd"><b class="ell">Accent color for \u201C' + esc(a.title) + '\u201D</b></div>',
+    ACCENTS.map(([n, c]) => ({ label: n, icon: '<span style="width:20px;height:20px;border-radius:50%;flex:0 0 auto;background:' + (c ? 'rgb(' + c + ')' : 'conic-gradient(#f87171,#facc15,#4ade80,#8ab4ff,#a78bfa,#f87171)') + '"></span>',
+      go: () => { if (c) accents[a.id] = c; else accents[a.id] = ''; store.set('accents', accents); tintFor = null; setTintFrom(a.cover); if (cur && 'a:' + albumKey(cur) === a.id) setTintFrom(cur); toast(n === ACCENTS[0][0] ? 'Using the cover\u2019s color' : n + ' for this album'); } }))); };
   if ($('pgMiss')) $('pgMiss').onclick = () => missingSheet(plObj);
   if ($('plQ')) $('plQ').oninput = () => { const q = fold($('plQ').value.trim()); $('pgList').querySelectorAll('.row').forEach(r => { const t = byId.get(r.dataset.play); r.style.display = !q || fold(t.title + ' ' + t.artist + ' ' + t.album).includes(q) ? '' : 'none'; }); };
 }
@@ -831,8 +834,8 @@ function renderRecap(el){
     '<div class="recapnav"><button id="rcPrev" aria-label="Earlier">' + IC.back + '</button><div style="text-align:center;min-width:0"><div class="big ell">' + esc(label) + '</div><div class="small muted">' + (lbOn() ? 'Phone + PC (ListenBrainz)' : 'Listening on this phone') + (atEnd ? ' \u00B7 so far' : '') + '</div></div><button id="rcNext" aria-label="Later"' + (atEnd ? ' disabled' : '') + ' style="transform:scaleX(-1)">' + IC.back + '</button></div>';
   if (!L.length){ h += '<div class="empty"><b>No listening here yet</b>' + (lbOn() ? '' : 'Connect ListenBrainz in Settings to include your PC and older history.') + '</div>'; }
   else {
-    const tally = f => { const m = new Map(); for (const l of L){ const k = f(l); if (!k) continue; const e = m.get(k) || { n: 0, l }; e.n++; m.set(k, e); } return [...m.values()].sort((x, y) => y.n - x.n); };
-    const songs = tally(l => fold(l.a) + '|' + fold(l.t)), arts = tally(l => fold(l.a).split(/,| & | feat\.? /)[0].trim()), albs = tally(l => l.al ? fold(l.a) + '|' + fold(l.al) : '');
+    const tally = (f, byMin) => { const m = new Map(); for (const l of L){ const k = f(l); if (!k) continue; const e = m.get(k) || { n: 0, min: 0, l }; e.n++; e.min += secOf(l) / 60; m.set(k, e); } return [...m.values()].sort((x, y) => byMin ? y.min - x.min : y.n - x.n); };
+    const songs = tally(l => fold(l.a) + '|' + fold(l.t)), arts = tally(l => fold(l.a).split(/,| & | feat\.? /)[0].trim(), true), albs = tally(l => l.al ? fold(l.a) + '|' + fold(l.al) : '', true);
     const days = new Map(); for (const l of L){ const d = new Date(l.ts * 1000); const k = d.getFullYear() + '-' + d.getMonth() + '-' + d.getDate(); days.set(k, (days.get(k) || 0) + 1); }
     const best = [...days.entries()].sort((x, y) => y[1] - x[1])[0], bd = best[0].split('-').map(Number), bestDate = new Date(bd[0], bd[1], bd[2]);
     // streaks: days in a row with at least one listen
@@ -840,15 +843,20 @@ function renderRecap(el){
     let longest = 0, run = 0, prev = null; for (const d of dayNums){ run = prev !== null && d === prev + 1 ? run + 1 : 1; longest = Math.max(longest, run); prev = d; }
     const today = Math.floor((Date.now() / 1000 - now.getTimezoneOffset() * 60) / 86400), allDays = new Set(allListens().map(l => Math.floor((l.ts - new Date(l.ts * 1000).getTimezoneOffset() * 60) / 86400)));
     let cur = 0; for (let d = allDays.has(today) ? today : today - 1; allDays.has(d); d--) cur++;
-    h += '<div class="kpis"><div class="kpi"><div class="v">' + fmtMin(minutesOf(L)) + '</div><div class="l">listened</div></div><div class="kpi"><div class="v">' + L.length + '</div><div class="l">listens</div></div>' +
+    const unk = L.filter(l => !secOf(l)).length;
+    h += '<div class="kpis"><div class="kpi"><div class="v">' + fmtMin(minutesOf(L)) + '</div><div class="l">listened' + (unk ? ' (' + unk + ' listen' + (unk === 1 ? '' : 's') + ' with no known length not counted)' : '') + '</div></div><div class="kpi"><div class="v">' + L.length + '</div><div class="l">listens</div></div>' +
       '<div class="kpi"><div class="v">' + best[1] + '</div><div class="l">on ' + bestDate.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }) + ', your biggest day</div></div>' +
       '<div class="kpi"><div class="v">' + longest + ' day' + (longest === 1 ? '' : 's') + '</div><div class="l">longest streak' + (atEnd ? ' \u00B7 now ' + cur : '') + '</div></div></div>';
-    const rowFor = (e, i, sub) => { const t = trackFor(e.l); return '<div class="row"' + (t ? ' data-play="' + t.id + '"' : '') + '><span class="rk">' + (i + 1) + '</span>' + artEl(t) + '<div class="meta"><div class="t">' + esc(sub === 'song' ? e.l.t : sub === 'artist' ? e.l.a : e.l.al) + '</div><div class="a">' + (sub === 'song' ? esc(e.l.a) + ' \u00B7 ' : sub === 'album' ? esc(e.l.a) + ' \u00B7 ' : '') + e.n + ' listen' + (e.n === 1 ? '' : 's') + '</div></div></div>'; };
+    const rowFor = (e, i, sub) => { const t = trackFor(e.l); return '<div class="row"' + (t ? ' data-play="' + t.id + '"' : '') + '><span class="rk">' + (i + 1) + '</span>' + artEl(t) + '<div class="meta"><div class="t">' + esc(sub === 'song' ? e.l.t : sub === 'artist' ? e.l.a : e.l.al) + '</div><div class="a">' + (sub === 'song' ? esc(e.l.a) + ' \u00B7 ' : sub === 'album' ? esc(e.l.a) + ' \u00B7 ' : '') + (sub === 'song' ? e.n + ' listen' + (e.n === 1 ? '' : 's') : fmtMin(e.min) + ' \u00B7 ' + e.n + ' listen' + (e.n === 1 ? '' : 's')) + '</div></div></div>'; };
+    recapData = { label, isM, so: !!atEnd, mins: minutesOf(L), listens: L.length, best: [best[1], bestDate], longest, unk,
+      songs: songs.slice(0, 5).map(e => ({ main: e.l.t, sub: e.l.a + ' \u00B7 ' + e.n + ' listen' + (e.n === 1 ? '' : 's'), t: trackFor(e.l) })),
+      arts: arts.slice(0, 5).map(e => ({ main: e.l.a, sub: fmtMin(e.min) + ' \u00B7 ' + e.n + ' listen' + (e.n === 1 ? '' : 's'), t: trackFor(e.l) })) };
+    h += '<button class="btn" id="rcShare" style="width:100%;margin-top:10px"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 15V3M7 8l5-5 5 5M5 13v7h14v-7"/></svg>Share as image</button>';
     h += '<h2>Top songs</h2><div id="rcSongs">' + songs.slice(0, 5).map((e, i) => rowFor(e, i, 'song')).join('') + '</div>';
     h += '<h2>Top artists</h2>' + arts.slice(0, 5).map((e, i) => rowFor(e, i, 'artist').replace('class="art ', 'class="art circle ')).join('');
     if (albs.length) h += '<h2>Top albums</h2>' + albs.slice(0, 5).map((e, i) => rowFor(e, i, 'album')).join('');
   }
-  el.innerHTML = h; $('pgBack').onclick = goBack;
+  el.innerHTML = h; $('pgBack').onclick = goBack; if ($('rcShare')) $('rcShare').onclick = () => shareRecap();
   const top = (L.length ? [...new Map(L.map(l => [fold(l.a) + '|' + fold(l.t), l])).values()] : []).map(trackFor).filter(Boolean);
   if ($('rcSongs')) wire($('rcSongs'), top, 'Recap ' + label);
   $('rcSeg').querySelectorAll('button').forEach(x => x.onclick = () => { page.mode = x.dataset.m; if (page.m == null) page.m = now.getMonth(); render(); });
@@ -856,6 +864,37 @@ function renderRecap(el){
   $('rcNext').onclick = () => { if (atEnd) return; if (isM){ page.m++; if (page.m > 11){ page.m = 0; page.y++; } } else page.y++; render(); };
   watchArt(el);
   if (lbOn() && Date.now() - lbFetchedAt > 600e3) lbHistory().then(ch => { if (ch && page === pg) render(); });
+}
+let recapData = null;
+async function shareRecap(){
+  const R = recapData; if (!R) return; toast('Making your image…');
+  const W = 1080, H = 1500, c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d');
+  const np = getComputedStyle(document.documentElement).getPropertyValue('--np').trim() || '138,180,255';
+  g.fillStyle = '#000'; g.fillRect(0, 0, W, H);
+  const glow = g.createRadialGradient(W * .5, 120, 0, W * .5, 120, 900); glow.addColorStop(0, 'rgba(' + np + ',.35)'); glow.addColorStop(1, 'rgba(' + np + ',0)'); g.fillStyle = glow; g.fillRect(0, 0, W, H);
+  const F = (w, s) => w + ' ' + s + 'px -apple-system, "SF Pro Display", system-ui, sans-serif';
+  const fit = (s, max, font) => { g.font = font; if (g.measureText(s).width <= max) return s; while (s.length > 1 && g.measureText(s + '…').width > max) s = s.slice(0, -1); return s + '…'; };
+  const logo = await new Promise(r => { const i = new Image(); i.onload = () => r(i); i.onerror = () => r(null); i.src = (getComputedStyle(document.querySelector('.brand i') || document.body).backgroundImage.match(/url\("?(.*?)"?\)/) || [])[1] || ''; });
+  if (logo) g.drawImage(logo, 80, 74, 64, 64);
+  g.fillStyle = '#fff'; g.font = F(700, 40); g.fillText('Atlas Music', 160, 120);
+  g.fillStyle = 'rgb(' + np + ')'; g.font = F(800, 92); g.fillText(fit(R.label, W - 160, F(800, 92)), 80, 250);
+  g.fillStyle = 'rgba(255,255,255,.6)'; g.font = F(500, 32); g.fillText((R.isM ? 'Monthly recap' : 'Yearly recap') + (R.so ? ' · so far' : '') + (lbOn() ? ' · phone + PC' : ''), 80, 305);
+  const box = (x, y, v, l) => { g.fillStyle = 'rgba(255,255,255,.07)'; g.beginPath(); g.roundRect(x, y, 450, 150, 24); g.fill(); g.fillStyle = '#fff'; g.font = F(800, 56); g.fillText(fit(v, 400, F(800, 56)), x + 30, y + 78); g.fillStyle = 'rgba(255,255,255,.6)'; g.font = F(500, 28); g.fillText(fit(l, 400, F(500, 28)), x + 30, y + 122); };
+  box(80, 360, fmtMin(R.mins), 'listened'); box(550, 360, String(R.listens), 'listens');
+  box(80, 530, String(R.best[0]), 'on ' + R.best[1].toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) + ', biggest day'); box(550, 530, R.longest + (R.longest === 1 ? ' day' : ' days'), 'longest streak');
+  const list = async (title, rows, y0, circle) => { g.fillStyle = '#fff'; g.font = F(800, 44); g.fillText(title, 80, y0);
+    for (let i = 0; i < rows.length; i++){ const y = y0 + 40 + i * 96, r = rows[i];
+      g.fillStyle = 'rgba(255,255,255,.45)'; g.font = F(700, 32); g.fillText(String(i + 1), 80, y + 52);
+      const u = r.t ? await getThumb(r.t) : ''; const im = u ? await new Promise(res => { const i2 = new Image(); i2.onload = () => res(i2); i2.onerror = () => res(null); i2.src = u; }) : null;
+      g.save(); g.beginPath(); if (circle) g.arc(160, y + 40, 38, 0, Math.PI * 2); else g.roundRect(122, y + 2, 76, 76, 12); g.clip();
+      if (im) g.drawImage(im, 122, y + 2, 76, 76); else { g.fillStyle = 'rgba(255,255,255,.1)'; g.fillRect(122, y + 2, 76, 76); } g.restore();
+      g.fillStyle = '#fff'; g.font = F(600, 36); g.fillText(fit(r.main, W - 330, F(600, 36)), 222, y + 36);
+      g.fillStyle = 'rgba(255,255,255,.55)'; g.font = F(500, 27); g.fillText(fit(r.sub, W - 330, F(500, 27)), 222, y + 74); } };
+  await list('Top songs', R.songs, 770, false);
+  await list('Top artists', R.arts.slice(0, 3), 770 + 70 + R.songs.length * 96, true);
+  const blob = await new Promise(r => c.toBlob(r, 'image/png')), file = new File([blob], 'Atlas Recap ' + R.label + '.png', { type: 'image/png' });
+  try { if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: 'Atlas Music recap' }); return; } } catch (e) { if (e.name === 'AbortError') return; }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = file.name; a.click(); toast('Image saved');
 }
 /* ---------- Storage: what takes space, and remove songs that are in no playlist ---------- */
 function renderStorage(el){
@@ -969,6 +1008,8 @@ async function removeTracks(ids){
    in the background. So songs never "end": loop is on, the jump back to 0:00 is caught (seeking event) and the
    next song, already loaded as a local file URL, is swapped in right away. Only the current and next song are
    opened at any time (no whole-library audio in memory). */
+let curListen = null;
+function closeListen(){ if (curListen){ curListen.h = Math.round(Math.min(heard, curListen.d || heard)); curListen = null; kvSet('phone', phoneListens); } }
 let heard = 0, lastTu = 0, lbSent = false, sleepAt = 0, sleepEnd = false, sleepTimer = 0;
 let queue = [], order = [], qi = -1, cur = null, curUrl = null, nextUrl = null, nextFor = null, lastTime = 0, manualSeekAt = 0, wantPlay = false, fromName = '', playStart = 0, counted = false;
 try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) {}
@@ -990,7 +1031,7 @@ async function load(i, autoplay, startAt){
   let url;
   if (nextFor === id && nextUrl){ url = nextUrl; nextUrl = null; nextFor = null; } else url = await urlFor(id);
   const old = curUrl; curUrl = url;
-  au.src = url; lastTime = 0; counted = false; playStart = Date.now(); heard = 0; lastTu = 0; lbSent = false;
+  closeListen(); au.src = url; lastTime = 0; counted = false; playStart = Date.now(); heard = 0; lastTu = 0; lbSent = false;
   if (startAt){ try { au.currentTime = startAt; } catch (e) {} }
   if (old) setTimeout(() => URL.revokeObjectURL(old), 4000);
   showMini(); paintNp(); savePos(); refreshCurrentRows();
@@ -1017,26 +1058,28 @@ function next(reason){
 }
 function prev(){ if (au.currentTime > 4){ manualSeekAt = Date.now(); au.currentTime = 0; return; } countPlay(); load(qi - 1, true); }
 function toggle(){ if (!cur) return; if (au.paused){ wantPlay = true; au.play().catch(e => log('play() refused: ' + e.name)); } else { wantPlay = false; au.pause(); } }
-function countPlay(){   // a play = 30 s or half the song (like Atlas Music); kept on this phone
+/* Aidan's rule, same as Atlas Music on the PC: the song is over 30 seconds and you heard MORE than half of it (time actually heard, skips don't count) */
+function passed(){ const d = au.duration && isFinite(au.duration) ? au.duration : (cur && cur.dur) || 0; return d >= 30 && heard > d / 2; }
+function countPlay(){
   if (!cur || counted) return;
-  if (heard >= 30 || (au.duration && au.currentTime >= au.duration / 2)){ const p = plays[cur.id] || { n: 0, sec: 0, last: 0 }; p.n++; p.sec += Math.round(Math.min(heard, au.duration || heard)); p.last = Date.now(); plays[cur.id] = p; store.set('plays', plays); counted = true; }
-  if (!lbSent && heard >= 30 && heard >= Math.min(240, (au.duration || cur.dur || 60) / 2)) logListen();
+  if (passed()){ const p = plays[cur.id] || { n: 0, sec: 0, last: 0 }; p.n++; p.sec += Math.round(Math.min(heard, au.duration || heard)); p.last = Date.now(); plays[cur.id] = p; store.set('plays', plays); counted = true; }
+  if (!lbSent && passed()) logListen();
 }
 function upNextChanged(){ if (nextUrl){ URL.revokeObjectURL(nextUrl); nextUrl = null; nextFor = null; } prepareNext().catch(() => {}); if ($('np').classList.contains('q')) paintQueue(); }
 
-au.addEventListener('timeupdate', () => { const t = au.currentTime; if (!au.paused && lastTu && t > lastTu && t - lastTu < 1.5) heard += t - lastTu; lastTu = t; if (t > 1) lastTime = t; if (!lbSent && cur && heard >= Math.min(240, (au.duration || cur.dur || 480) / 2)) logListen(); if (cur && !cur.dur && au.duration && isFinite(au.duration)){ cur.dur = Math.round(au.duration); putTrackMeta(cur).catch(() => {}); } tick(); });
+au.addEventListener('timeupdate', () => { const t = au.currentTime; if (!au.paused && lastTu && t > lastTu && t - lastTu < 1.5) heard += t - lastTu; lastTu = t; if (t > 1) lastTime = t; if (!lbSent && cur && passed()) logListen(); if (cur && !cur.dur && au.duration && isFinite(au.duration)){ cur.dur = Math.round(au.duration); putTrackMeta(cur).catch(() => {}); } tick(); });
 au.addEventListener('seeking', () => {
   const t = au.currentTime;
   if (Date.now() - manualSeekAt < 1500) return;
   if (lastTime > 3 && t < 1.5 && lastTime - t > 2 && au.duration && lastTime > au.duration - 3){ lastTime = 0;
     if (sleepEnd){ sleepEnd = false; countPlay(); wantPlay = false; au.pause(); manualSeekAt = Date.now(); au.currentTime = 0; log('sleep timer: stopped at the end of the song'); paintSleep(); return; }
-    if (opts.repeat === 'one'){ countPlay(); counted = false; playStart = Date.now(); heard = 0; lbSent = false; return; }   // loop is already on: the same song simply continues
+    if (opts.repeat === 'one'){ countPlay(); closeListen(); counted = false; playStart = Date.now(); heard = 0; lbSent = false; return; }   // loop is already on: the same song simply continues
     next('song finished'); }
 });
 au.addEventListener('ended', () => { if (sleepEnd){ sleepEnd = false; wantPlay = false; log('sleep timer: stopped at the end of the song'); paintSleep(); return; } next('ended event'); });
 let npSentFor = null;
 au.addEventListener('playing', () => { log('playing: ' + (cur ? cur.title : '?')); setMediaSession(); paintPlay(); if (cur && npSentFor !== cur.id + playStart){ npSentFor = cur.id + playStart; lbNowPlaying(cur); } });
-au.addEventListener('pause', () => { if (wantPlay) log('paused by iOS (call, Siri or another app)'); paintPlay(); savePos(); if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused'; });
+au.addEventListener('pause', () => { if (curListen){ curListen.h = Math.round(Math.min(heard, curListen.d || heard)); kvSet('phone', phoneListens); } if (wantPlay) log('paused by iOS (call, Siri or another app)'); paintPlay(); savePos(); if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused'; });
 au.addEventListener('error', () => { log('audio error ' + (au.error ? au.error.code : '')); toast('This file can’t play on iPhone'); });
 /* Lock screen / Control Center artwork. iOS doesn't show artwork from blob: URLs (it fell back to the app icon),
    so the cover is handed over as a 512 px JPEG data: URL, made once per album and kept in memory. */
@@ -1090,7 +1133,13 @@ function paintNp(){
   if ($('np').classList.contains('lyr')) paintLyrics(); if ($('np').classList.contains('q')) paintQueue();
 }
 let tintFor = null;
-function setTintFrom(t){   // album-derived accent, sampled from the small thumbnail
+let accents = store.get('accents', {});
+const ACCENTS = [['Auto (from the cover)', ''], ['Green', '74,222,128'], ['Mint', '110,231,183'], ['Blue', '138,180,255'], ['Violet', '167,139,250'], ['Pink', '244,114,182'], ['Red', '248,113,113'], ['Orange', '251,146,60'], ['Yellow', '250,204,21'], ['White', '235,235,240']];
+function accentOverride(t){ if (!t) return ''; const k = 'a:' + albumKey(t); if (accents[k] != null) return accents[k];
+  if (/^2093\b/i.test(t.album || '') && /yeat/i.test(t.albumArtist || t.artist || '')) return '74,222,128';   // 2093: green album
+  return ''; }
+function setTintFrom(t){   // album-derived accent, sampled from the small thumbnail (or the color picked for that album)
+  const ov = accentOverride(t); if (ov){ tintFor = 'ov:' + ov; document.documentElement.style.setProperty('--np', ov); return; }
   const k = t && coverKey(t); if (k === tintFor) return; tintFor = k;
   if (!t || !coverOf(t)){ document.documentElement.style.setProperty('--np', '138,180,255'); return; }
   getThumb(t).then(u => { if (!u || tintFor !== k) return; const img = new Image(); img.onload = () => { try { const c = document.createElement('canvas'); c.width = c.height = 24; const g = c.getContext('2d'); g.drawImage(img, 0, 0, 24, 24);
@@ -1162,9 +1211,8 @@ $('bSleep').onclick = () => sheet('<div class="hd"><b>Sleep timer</b>' + (sleepA
     if (horiz && dx < -60){ eat = Date.now(); const t = byId.get(r.dataset.play); if (t){ if (!cur) playList([t.id], 0, 'Queue'); else { queue.push(t.id); upNextChanged(); } toast('Added to the queue: ' + t.title); } } }, { passive: true });
   document.addEventListener('click', e => { if (Date.now() - eat < 450){ e.stopPropagation(); e.preventDefault(); } }, true); })();
 /* ---------- synced lyrics (.lrc) and plain embedded lyrics ---------- */
-let lyr = null, lyrIdx = -1, lyrSize = store.get('lyrSize', 3);
-function setLyrSize(d){ lyrSize = Math.max(1, Math.min(4, lyrSize + d)); store.set('lyrSize', lyrSize); const el = $('npLyr'); el.classList.remove('sz1', 'sz2', 'sz3', 'sz4'); el.classList.add('sz' + lyrSize); syncLyrics(au.currentTime, true); }
-$('lyrDn').onclick = () => setLyrSize(-1); $('lyrUp').onclick = () => setLyrSize(1);
+let lyr = null, lyrIdx = -1, lyrSize = store.get('lyrSizeV', 0) >= 2 ? store.get('lyrSize', 4) : 4; store.set('lyrSizeV', 2); store.set('lyrSize', lyrSize);
+function setLyrSize(n){ lyrSize = Math.max(1, Math.min(4, n)); store.set('lyrSize', lyrSize); const el = $('npLyr'); el.classList.remove('sz1', 'sz2', 'sz3', 'sz4'); el.classList.add('sz' + lyrSize); syncLyrics(au.currentTime, true); }
 function parseLrc(text){
   const out = [], plain = [];
   for (const raw of String(text || '').split(/\r?\n/)){
@@ -1209,7 +1257,7 @@ function paintQueue(){
 function logListen(){
   if (!cur || lbSent) return; lbSent = true;
   const t = cur, ts = Math.round(playStart / 1000);
-  phoneListens.unshift({ ts, a: t.artist, t: t.title, al: t.album || '', k: fkey(t.name), d: t.dur || 0 }); kvSet('phone', phoneListens);
+  curListen = { ts, a: t.artist, t: t.title, al: t.album || '', k: fkey(t.name), d: t.dur || 0, h: Math.round(heard) }; phoneListens.unshift(curListen); kvSet('phone', phoneListens);
   if (lbOn()){ lbQueue.push({ listened_at: ts, track_metadata: { artist_name: t.artist, track_name: t.title, release_name: t.album || undefined, additional_info: { duration_ms: t.dur ? t.dur * 1000 : undefined, media_player: 'Atlas Music Mobile', submission_client: 'Atlas Music Mobile', submission_client_version: VERSION } } }); store.set('lbq', lbQueue); lbFlush(); }
   buildStats();
 }
@@ -1236,7 +1284,7 @@ async function lbHistory1(){
   try { let max = Math.floor(Date.now() / 1000) + 60;
     for (let pg = 0; pg < 200; pg++){
       const d = await lbApi('user/' + encodeURIComponent(lbCfg.user) + '/listens?count=1000&max_ts=' + max); const ls = (d.payload && d.payload.listens) || []; if (!ls.length) break;
-      let stop = false; for (const l of ls){ if (l.listened_at <= newest || l.listened_at < since){ stop = true; break; } const m = l.track_metadata || {}; add.push({ ts: l.listened_at, a: m.artist_name || '', t: m.track_name || '', al: m.release_name || '' }); }
+      let stop = false; for (const l of ls){ if (l.listened_at <= newest || l.listened_at < since){ stop = true; break; } const m = l.track_metadata || {}; const ai = m.additional_info || {}; add.push({ ts: l.listened_at, a: m.artist_name || '', t: m.track_name || '', al: m.release_name || '', d: Math.round((ai.duration_ms || 0) / 1000) || +ai.duration || 0 }); }
       if (stop) break; max = ls[ls.length - 1].listened_at; }
   } catch (e) { log('ListenBrainz history: ' + e.message); }
   if (!add.length) return false;
@@ -1246,7 +1294,7 @@ async function lbHistory1(){
 }
 /* ---------- restore + play counting ---------- */
 function savePos(){ store.set('pos', { queue, order, qi, t: au.currentTime || 0, from: fromName }); }
-setInterval(() => { if (!au.paused){ savePos(); if (!counted && heard >= 30) countPlay(); } }, 5000);
+setInterval(() => { if (!au.paused){ savePos(); if (!counted && passed()) countPlay(); } }, 5000);
 
 /* ---------- settings ---------- */
 const ago = ms => { const m = Math.round((Date.now() - ms) / 60000); return m < 1 ? 'just now' : m < 60 ? m + ' min ago' : m < 1440 ? Math.round(m / 60) + ' h ago' : new Date(ms).toLocaleDateString(); };
@@ -1269,10 +1317,12 @@ async function renderSettings(){
     '<div class="card"><div class="kick">Storage</div><div style="margin-top:8px" class="small">' + (est ? 'Using ' + (est.usage / 1048576).toFixed(0) + ' MB of about ' + (est.quota / 1073741824).toFixed(1) + ' GB allowed.' : 'Storage size not available.') + '<br>' +
       (per ? '<span class="ok">Protected: iOS keeps your songs when space runs low.</span>' : '<span class="warn">Not protected: iOS may clear songs if the phone runs very low on space.</span>') + '</div>' +
       (per ? '' : '<button class="btn" id="sPersist" style="margin-top:10px">Ask iOS to keep my songs</button>') + '<button class="btn" id="sStore" style="margin-top:10px;margin-left:' + (per ? '0' : '8px') + '">What\u2019s using space</button></div>' +
+    '<div class="card"><div class="kick">Lyrics size</div><div class="seg" id="sLyr" style="margin:10px 0 0">' + ['Small', 'Medium', 'Large', 'Biggest'].map((n, i) => '<button data-s="' + (i + 1) + '"' + (lyrSize === i + 1 ? ' class="on"' : '') + '>' + n + '</button>').join('') + '</div><div class="small muted" style="margin-top:8px">Lyrics show in each album\u2019s accent color.</div></div>' +
     '<div class="card"><div class="kick">Playback log</div><div class="muted small" style="margin-top:6px">What happened while the phone was locked (for troubleshooting).</div><div style="display:flex;gap:8px;margin-top:10px"><button class="btn" id="sLog">Copy log</button><button class="btn" id="sLogC">Clear</button></div></div>' +
     '<div class="card"><div class="kick">Remove</div><button class="btn" id="sWipe" style="margin-top:10px;color:#ff6b6b">Delete all music from this app</button><div class="muted small" style="margin-top:8px">Your files in Google Drive and the Files app are not touched.</div></div>' +
     '<div class="muted small" style="text-align:center;margin:18px 0">Atlas Music Mobile ' + VERSION + ' · ' + (STANDALONE ? 'home screen app' : 'open it from the Home Screen for background playback') + '</div>';
   $('sSync').onclick = () => openSync();
+  $('sLyr').querySelectorAll('button').forEach(b => b.onclick = () => { setLyrSize(+b.dataset.s); $('sLyr').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); });
   $('sRecap').onclick = () => { const n = new Date(); openPage({ k: 'recap', mode: 'month', y: n.getFullYear(), m: n.getMonth() }); };
   $('sStore').onclick = () => openPage({ k: 'storage', by: 'artist' });
   if ($('lbOn')) $('lbOn').onclick = async () => { const tok = $('lbTok').value.trim(); if (!tok) return toast('Paste your token first');
@@ -1339,6 +1389,9 @@ async function syncFolderId(){
 async function syncFavorites(dir, files){
   const pcFile = files.find(f => f.name === 'favorites-pc.json');
   let pc = {}; if (pcFile){ try { pc = (await (await dfetch('https://www.googleapis.com/drive/v3/files/' + pcFile.id + '?alt=media')).json()).items || {}; } catch (e) { log('PC favorites unreadable: ' + e.message); } }
+  // this phone's own earlier file too: after deleting and re-adding the app, favorites come back from it
+  const meFile0 = files.find(f => f.name === 'favorites-phone.json');
+  if (meFile0){ try { const mine = (await (await dfetch('https://www.googleapis.com/drive/v3/files/' + meFile0.id + '?alt=media')).json()).items || {}; for (const [k, v] of Object.entries(mine)){ if (!favMeta[k] || v.at > favMeta[k].at) favMeta[k] = { on: !!v.on, at: v.at }; } } catch (e) { log('phone favorites file unreadable: ' + e.message); } }
   let changed = 0;
   for (const [k, v] of Object.entries(pc)){ const mine = favMeta[k]; if (!mine || v.at > mine.at){ favMeta[k] = { on: !!v.on, at: v.at }; changed++; } }
   favs = new Set(Object.entries(favMeta).filter(([, v]) => v.on).map(([k]) => keyIdx.get(k)).filter(Boolean)); saveFav(); store.set('favMeta', favMeta);
@@ -1351,6 +1404,13 @@ async function exportPlaylists(dir, files){
   let n = 0;
   for (const id of store.get('plDeleted', [])){ try { await dsend('https://www.googleapis.com/drive/v3/files/' + id + '?fields=id', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ trashed: true }) }); } catch (e) {} }
   store.set('plDeleted', []);
+  // playlists made on the phone that are in Drive but not in the app (e.g. after re-adding the app): bring them back
+  const known = new Set(playlists.map(x => x.driveId).filter(Boolean));
+  for (const f of files.filter(f => /\.m3u8?$/i.test(f.name) && !known.has(f.id))){
+    try { const text = await (await dfetch('https://www.googleapis.com/drive/v3/files/' + f.id + '?alt=media')).text(); if (!/Made in Atlas Music Mobile/.test(text)) continue;
+      const ids = parseM3u(text).map(e => keyIdx.get(fkey(e))).filter(Boolean), name = base(f.name);
+      const p = { id: 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), name, ids, updated: Date.now(), mobile: true, driveId: f.id };
+      p.exportSig = name.replace(/[\\/:*?"<>|]/g, '_') + '.m3u8' + '\u0001' + text; playlists.push(p); log('restored phone playlist ' + name); } catch (e) {} }
   for (const p of playlists.filter(x => x.mobile)){
     const text = '#EXTM3U\n#Made in Atlas Music Mobile\n' + p.ids.map(id => byId.get(id)).filter(Boolean).map(t => t.name).join('\n') + '\n';
     const name = p.name.replace(/[\\/:*?"<>|]/g, '_') + '.m3u8', sig = name + '\u0001' + text;
