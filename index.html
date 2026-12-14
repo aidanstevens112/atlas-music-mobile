@@ -265,7 +265,7 @@
 
 <script>
 'use strict';
-const VERSION = '1.2';
+const VERSION = '1.2.1';
 const $ = id => document.getElementById(id);
 const au = $('au');
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -334,34 +334,63 @@ const rq = r => new Promise((res, rej) => { r.onsuccess = () => res(r.result); r
 let tracks = [], byId = new Map();
 const putTrackMeta = t => rq(tx('tracks', 'readwrite').put(t));
 
-/* ---------- ID3v2 tags (MP3) ---------- */
+/* ---------- ID3 tags (MP3): v2.2, v2.3 and v2.4, the same cases Atlas Music on the PC reads ----------
+   (3-letter v2.2 frames like PIC/TT2, whole-tag unsynchronisation, extended headers, v2.4 frame flags,
+   front cover preferred). 1.0-1.2 only read plain v2.3/v2.4, so some songs showed no cover. */
+function unsync(a){ const o = new Uint8Array(a.length); let n = 0; for (let i = 0; i < a.length; i++){ o[n++] = a[i]; if (a[i] === 0xFF && a[i + 1] === 0x00) i++; } return o.subarray(0, n); }
 async function readTags(file){
   const o = { title: '', artist: '', album: '', albumArtist: '', track: 0, year: '', cover: null, lyrics: '' };
   try {
     const h = new Uint8Array(await file.slice(0, 10).arrayBuffer());
-    if (h[0] === 0x49 && h[1] === 0x44 && h[2] === 0x33){
-      const ver = h[3], size = ((h[6] & 127) << 21) | ((h[7] & 127) << 14) | ((h[8] & 127) << 7) | (h[9] & 127);
-      const b = new Uint8Array(await file.slice(10, 10 + Math.min(size, 12e6)).arrayBuffer());
-      const dec = (enc, bytes) => (enc === 1 || enc === 2 ? new TextDecoder(enc === 1 ? 'utf-16' : 'utf-16be') : new TextDecoder(enc === 3 ? 'utf-8' : 'latin1')).decode(bytes).replace(/\u0000+$/, '');
-      const txt = f => dec(f[0], f.subarray(1)).replace(/\u0000/g, ' / ').trim();
-      const skipStr = (f, i, enc) => { if (enc === 1 || enc === 2){ while (i + 1 < f.length && (f[i] || f[i + 1])) i += 2; return i + 2; } while (i < f.length && f[i]) i++; return i + 1; };
-      let p = 0;
-      while (p + 10 < b.length){
-        const id = String.fromCharCode(b[p], b[p + 1], b[p + 2], b[p + 3]);
-        if (!/^[A-Z0-9]{4}$/.test(id)) break;
-        const fs = ver >= 4 ? ((b[p + 4] & 127) << 21) | ((b[p + 5] & 127) << 14) | ((b[p + 6] & 127) << 7) | (b[p + 7] & 127) : (b[p + 4] << 24) | (b[p + 5] << 16) | (b[p + 6] << 8) | b[p + 7];
-        const f = b.subarray(p + 10, p + 10 + fs);
-        if (id === 'TIT2') o.title = txt(f); else if (id === 'TPE1') o.artist = txt(f); else if (id === 'TALB') o.album = txt(f);
-        else if (id === 'TPE2') o.albumArtist = txt(f); else if (id === 'TRCK') o.track = parseInt(txt(f)) || 0;
-        else if (id === 'TYER' || id === 'TDRC') o.year = (txt(f).match(/\d{4}/) || [''])[0];
-        else if (id === 'APIC' && !o.cover){ const enc = f[0]; let i = 1; while (i < f.length && f[i]) i++; const mime = new TextDecoder('latin1').decode(f.subarray(1, i)); i += 2; i = skipStr(f, i, enc);
-          o.cover = new Blob([f.subarray(i)], { type: /png/i.test(mime) ? 'image/png' : 'image/jpeg' }); }
-        else if (id === 'USLT' && !o.lyrics && f.length > 5){ const enc = f[0]; o.lyrics = dec(enc, f.subarray(skipStr(f, 4, enc))).trim(); }
-        p += 10 + fs;
-      }
+    if (!(h[0] === 0x49 && h[1] === 0x44 && h[2] === 0x33)) return o;
+    const ver = h[3], flags = h[5], size = ((h[6] & 127) << 21) | ((h[7] & 127) << 14) | ((h[8] & 127) << 7) | (h[9] & 127);
+    if (ver < 2 || ver > 4 || size <= 0 || size > 64 * 1048576) return o;
+    let b = new Uint8Array(await file.slice(10, 10 + size).arrayBuffer());
+    if (ver < 4 && (flags & 0x80)) b = unsync(b);
+    let p = 0;
+    if ((flags & 0x40) && ver >= 3 && b.length >= 4){ p = ver === 3 ? 4 + ((b[0] << 24) | (b[1] << 16) | (b[2] << 8) | b[3]) : ((b[0] & 127) << 21) | ((b[1] & 127) << 14) | ((b[2] & 127) << 7) | (b[3] & 127); }
+    const dec = (enc, bytes) => (enc === 1 || enc === 2 ? new TextDecoder(enc === 1 ? 'utf-16' : 'utf-16be') : new TextDecoder(enc === 3 ? 'utf-8' : 'latin1')).decode(bytes).replace(/\u0000+$/, '');
+    const txt = f => f.length ? dec(f[0], f.subarray(1)).replace(/\u0000/g, ' / ').trim() : '';
+    const skipStr = (f, i, enc) => { if (enc === 1 || enc === 2){ while (i + 1 < f.length && (f[i] || f[i + 1])) i += 2; return i + 2; } while (i < f.length && f[i]) i++; return i + 1; };
+    const hdr = ver === 2 ? 6 : 10, idLen = ver === 2 ? 3 : 4;
+    const map = ver === 2 ? { TT2: 'TIT2', TP1: 'TPE1', TAL: 'TALB', TP2: 'TPE2', TRK: 'TRCK', TYE: 'TYER', PIC: 'APIC', ULT: 'USLT' } : null;
+    let otherPic = null;
+    while (p + hdr <= b.length){
+      if (b[p] === 0) break;
+      let id = String.fromCharCode(...b.subarray(p, p + idLen));
+      if (!/^[A-Z0-9]+$/.test(id)) break;
+      const fs = ver === 2 ? (b[p + 3] << 16) | (b[p + 4] << 8) | b[p + 5] : ver === 4 ? ((b[p + 4] & 127) << 21) | ((b[p + 5] & 127) << 14) | ((b[p + 6] & 127) << 7) | (b[p + 7] & 127) : ((b[p + 4] << 24) | (b[p + 5] << 16) | (b[p + 6] << 8) | b[p + 7]) >>> 0;
+      const ff = ver === 2 ? 0 : (b[p + 8] << 8) | b[p + 9];
+      p += hdr; if (fs <= 0 || p + fs > b.length) break;
+      let f = b.subarray(p, p + fs); p += fs;
+      if (ver === 4){ if (ff & 0x000C) continue; if ((ff & 0x0001) && f.length >= 4) f = f.subarray(4); if (ff & 0x0002) f = unsync(f); }
+      else if (ver === 3 && (ff & 0x00C0)) continue;
+      if (map) id = map[id] || id;
+      if (id === 'TIT2') o.title = txt(f); else if (id === 'TPE1') o.artist = txt(f); else if (id === 'TALB') o.album = txt(f);
+      else if (id === 'TPE2') o.albumArtist = txt(f); else if (id === 'TRCK') o.track = parseInt(txt(f)) || 0;
+      else if (id === 'TYER' || id === 'TDRC') o.year = (txt(f).match(/\d{4}/) || [''])[0];
+      else if (id === 'APIC' && !o.cover && f.length > 4){ const enc = f[0]; let i = 1, mime = '';
+        if (ver === 2){ mime = String.fromCharCode(...f.subarray(1, 4)); i = 4; } else { while (i < f.length && f[i]) i++; mime = new TextDecoder('latin1').decode(f.subarray(1, i)); i++; }
+        const type = f[i++]; i = skipStr(f, i, enc);
+        if (i < f.length){ const blob = new Blob([f.slice(i)], { type: /png/i.test(mime) || (f[i] === 0x89 && f[i + 1] === 0x50) ? 'image/png' : 'image/jpeg' });
+          if (type === 3) o.cover = blob; else if (!otherPic) otherPic = blob; } }
+      else if (id === 'USLT' && !o.lyrics && f.length > 5){ const enc = f[0]; o.lyrics = dec(enc, f.subarray(skipStr(f, 4, enc))).trim(); }
     }
+    if (!o.cover) o.cover = otherPic;
   } catch (e) {}
   return o;
+}
+/* One-time repair for songs added before this fix: re-read the cover from the stored song (runs quietly in the background) */
+async function repairCovers(){
+  const need = tracks.filter(t => !t.cover && t.coverScan !== 2); if (!need.length) return;
+  log('cover repair: checking ' + need.length + ' songs without a cover'); let found = 0;
+  for (const t of need){
+    try { const f = await rq(tx('audio').get(t.id)); if (f){ const tg = await readTags(f); if (tg.cover){ t.cover = tg.cover; found++; } } } catch (e) {}
+    t.coverScan = 2; try { await putTrackMeta(t); } catch (e) {}
+    await new Promise(r => setTimeout(r, 0));
+  }
+  log('cover repair: found ' + found + ' covers');
+  if (found){ for (const [k, u] of thumbUrl) if (!u) thumbUrl.delete(k); rebuild(); render(); }
 }
 const base = n => String(n || '').replace(/\\/g, '/').split('/').pop().replace(/\.[^.]+$/, '');
 /* Same name matching as Atlas Music on the PC (Text.Key): accents removed, lower case. So "COMË" matches "COME". */
@@ -394,7 +423,7 @@ async function addFiles(files, quiet){
       const id = 't' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
       const t = { id, name: f.name, size: f.size, type: f.type || 'audio/mpeg', added: Date.now(),
         title: tg.title || (m ? m[2] : base(f.name)), artist: tg.artist || (m ? m[1] : 'Unknown artist'), album: tg.album || '', albumArtist: tg.albumArtist || '',
-        track: tg.track, year: tg.year, cover: tg.cover, lyrics: tg.lyrics || '', lyricsFrom: tg.lyrics ? 'embedded' : '' };
+        track: tg.track, year: tg.year, cover: tg.cover, coverScan: 2, lyrics: tg.lyrics || '', lyricsFrom: tg.lyrics ? 'embedded' : '' };
       applyOverride(t);
       await new Promise((res, rej) => { const x = db.transaction(['tracks', 'audio'], 'readwrite'); x.objectStore('tracks').put(t); x.objectStore('audio').put(f, id); x.oncomplete = res; x.onerror = () => rej(x.error); x.onabort = () => rej(x.error || new Error('storage full')); });
       tracks.push(t); byId.set(id, t); have.add(fkey(f.name)); added++;
@@ -485,7 +514,9 @@ function getThumb(t){
   if (thumbWait.has(k)) return thumbWait.get(k);
   const p = (async () => {
     let b = null; try { b = await rq(tx('thumbs').get(k)); } catch (e) {}
-    if (!b){ const full = coverOf(t); if (!full){ thumbUrl.set(k, ''); return ''; }
+    if (!b){ let full = coverOf(t);
+      if (!full){ const a = albums.find(x => x.id === 'a:' + albumKey(t)); const o = a && a.tracks.find(x => coverOf(x)); if (o) full = coverOf(o); }
+      if (!full){ thumbUrl.set(k, ''); return ''; }
       await new Promise(r => { if (thumbBusy < 3){ thumbBusy++; r(); } else thumbQueue.push(r); });
       try { b = await makeThumb(full); try { await rq(tx('thumbs', 'readwrite').put(b, k)); } catch (e) {} } catch (e) { b = full; }
       finally { thumbBusy--; const n = thumbQueue.shift(); if (n){ thumbBusy++; n(); } } }
@@ -1112,6 +1143,7 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
   try { const p = store.get('pos', null);
     if (p && p.queue && p.queue.length && p.queue.every(id => byId.has(id))){ queue = p.queue; order = p.order || p.queue; fromName = p.from || ''; await load(p.qi, false, p.t); log('restored: ' + (cur ? cur.title : '') + ' at ' + fmt(p.t)); } } catch (e) {}
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+  setTimeout(() => repairCovers().catch(e => log('cover repair error: ' + e.message)), 1500);
 })();
 </script>
 </body>
